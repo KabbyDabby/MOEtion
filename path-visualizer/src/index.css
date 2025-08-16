@@ -1,0 +1,203 @@
+:root {
+  --bg: #0b0f17;
+  --bg-2: #0f172a;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --cyan: #22d3ee;
+  --sky: #38bdf8;
+  --blue: #2563eb;
+  --border: #1e293b;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: #000;
+  color: var(--text);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    Segoe UI,
+    Roboto,
+    Helvetica,
+    Arial,
+    Apple Color Emoji,
+    Segoe UI Emoji;
+}
+
+.app {
+  display: flex;
+  gap: 16px;
+  padding: 16px;
+  min-height: 100%;
+}
+.panel {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+}
+.canvasPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sidebar {
+  width: 500px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hint {
+  color: #7dd3fc;
+  font-size: 13px;
+  opacity: 0.9;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.button {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #0a2a3a;
+  color: #cffafe;
+  cursor: pointer;
+}
+.button:hover {
+  filter: brightness(1.1);
+}
+.button--secondary {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+.button--danger {
+  background: #3b0a12;
+  color: #fecdd3;
+}
+.button--play {
+  background: #063a30;
+  color: #a7f3d0;
+}
+.button--stop {
+  background: #3b0a12;
+  color: #fecaca;
+}
+.button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sectionTitle {
+  color: #bae6fd;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.segmentList {
+  max-height: 60vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.segmentCard {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  background: #020617;
+}
+.segmentCard--active {
+  border-color: #0891b2;
+  background: rgba(8, 145, 178, 0.08);
+}
+.segmentHeader {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.segmentBadge {
+  font-size: 11px;
+  color: #a5f3fc;
+  border: 1px solid #155e75;
+  background: rgba(8, 145, 178, 0.15);
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.grid5 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+label.num {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+label.num input {
+  background: #020617;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: var(--text);
+}
+label.num input:focus {
+  outline: 2px solid #0ea5e9;
+}
+.range {
+  width: 100%;
+  accent-color: #38bdf8;
+}
+
+.testBox {
+  border: 1px solid var(--border);
+  background: rgba(2, 6, 23, 0.6);
+  padding: 8px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.testOk {
+  color: #86efac;
+}
+.testFail {
+  color: #fecaca;
+}
+.warn {
+  color: #fde68a;
+  background: rgba(146, 64, 14, 0.25);
+  border: 1px solid #92400e;
+  padding: 8px;
+  border-radius: 10px;
+  font-size: 13px;
+}
