@@ -1,7 +1,7 @@
 import { type Path, type Segment, type TestResult, type Vec2 } from "./types.ts";
 import { enforceContinuity } from "./model.ts";
 import { sampleQuinticPolyline } from "./splines.ts";
-import { dist, normalizeAngle } from "./math.ts";
+import { normalizeAngle } from "./math.ts";
 import { buildCompositePath, headingAtS, makeProfile } from "./sim.ts";
 
 function nearlyEqual(a: number, b: number, eps = 1e-6) {
@@ -125,7 +125,7 @@ export function runDevTests(): TestResult[] {
         },
       ],
     };
-    const built = buildCompositePath(pathTest, 0.9);
+    const built = buildCompositePath(pathTest, 0.9, 60, 120);
     const h0 = headingAtS(built, 0);
     const delta = Math.abs(
       normalizeAngle(h0 - pathTest.segments[0].start.theta),
@@ -155,6 +155,8 @@ export function runDevTests(): TestResult[] {
     const built = buildCompositePath(
       { id: "p", name: "t", segments: [seg] },
       0.9,
+      60,
+      120,
     );
     const sAfter = built.segs[0].startS + built.segs[0].length * 0.8;
     const h = headingAtS(built, sAfter);
@@ -188,7 +190,7 @@ export function runDevTests(): TestResult[] {
     const p = enforceContinuity({ id: "p", name: "t", segments: [a, b] });
     results.push({
       name: "start pose continuity",
-      ok: nearlyEqualVec(p.segments[1].start, a.end),
+      ok: nearlyEqualVec(p.segments[1].start, a.end) && nearlyEqual(p.segments[1].start.theta, a.end.theta),
     });
   } catch (e: any) {
     results.push({

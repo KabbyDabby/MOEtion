@@ -8,6 +8,8 @@ export type SegInfo = {
   startTheta: number;
   endTheta: number;
   f: number;
+  startTime: number;
+  duration: number;
 };
 export type BuiltPath = {
   pts: Vec2[];
@@ -16,11 +18,13 @@ export type BuiltPath = {
   total: number;
 };
 
-export function buildCompositePath(path: Path, smoothing: number): BuiltPath {
-  let pts: Vec2[] = [],
+export function buildCompositePath(path: Path, smoothing: number, vmax: number, amax: number): BuiltPath {
+  const pts: Vec2[] = [],
     cum: number[] = [],
-    segs: SegInfo[] = [],
-    total = 0;
+    segs: SegInfo[] = [];
+  let total = 0,
+    totalTime = 0;
+  
   for (const seg of path.segments) {
     if (seg.type !== "move") continue;
     const knots: Vec2[] = [seg.start, ...seg.intermediates, seg.end].map(
@@ -43,15 +47,65 @@ export function buildCompositePath(path: Path, smoothing: number): BuiltPath {
       }
     }
     const length = Math.max(0, total - startS);
+    
+    // Calculate motion profile for this segment (starts and ends at zero velocity)
+    const prof = makeProfile(length, vmax, amax, amax);
+    
     segs.push({
       startS,
       length,
       startTheta: seg.start.theta,
       endTheta: seg.end.theta,
       f: seg.turnFraction,
+      startTime: totalTime,
+      duration: prof.T,
     });
+    
+    totalTime += prof.T;
   }
   return { pts, cum, segs, total };
+}
+
+export function sampleAtTime(built: BuiltPath, t: number, vmax: number, amax: number): { pos: Vec2; heading: number } {
+  const { segs } = built;
+  
+  // Find which segment we're in based on time
+  for (const seg of segs) {
+    if (t >= seg.startTime && t <= seg.startTime + seg.duration) {
+      const segTime = t - seg.startTime;
+      
+      // Create motion profile for this segment
+      const prof = makeProfile(seg.length, vmax, amax, amax);
+      const s = prof.sOfT(segTime);
+      
+      // Convert segment-local distance to global distance
+      const globalS = seg.startS + s;
+      
+      const pos = sampleAtS(built, globalS);
+      const heading = headingAtTime(built, t);
+      
+      return { pos, heading };
+    }
+  }
+  
+  // If we're past all segments, return the final position
+  if (segs.length > 0) {
+    const lastSeg = segs[segs.length - 1];
+    const finalS = lastSeg.startS + lastSeg.length;
+    const finalTime = lastSeg.startTime + lastSeg.duration;
+    return {
+      pos: sampleAtS(built, finalS),
+      heading: headingAtTime(built, finalTime)
+    };
+  }
+  
+  return { pos: { x: 0, y: 0 }, heading: 0 };
+}
+
+export function getTotalTime(built: BuiltPath): number {
+  if (built.segs.length === 0) return 0;
+  const lastSeg = built.segs[built.segs.length - 1];
+  return lastSeg.startTime + lastSeg.duration;
 }
 
 export function sampleAtS(built: BuiltPath, s: number): Vec2 {
@@ -78,6 +132,24 @@ export function headingAtS(built: BuiltPath, s: number): number {
     if (s >= seg.startS && s <= seg.startS + seg.length) {
       const t = seg.length > 0 ? (s - seg.startS) / seg.length : 0;
       return lerpAngle(seg.startTheta, seg.endTheta, t * seg.f);
+    }
+  }
+  return segs.length > 0 ? segs[segs.length - 1].endTheta : 0;
+}
+
+export function headingAtTime(built: BuiltPath, time: number): number {
+  const { segs } = built;
+  for (const seg of segs) {
+    if (time >= seg.startTime && time <= seg.startTime + seg.duration) {
+      // Calculate time progress through this segment (0 to 1)
+      const timeProgress = seg.duration > 0 ? (time - seg.startTime) / seg.duration : 0;
+      
+      // Turn fraction determines when the turn completes
+      // f = 1.0 means turn completes at end of segment
+      // f = 0.5 means turn completes halfway through segment
+      const turnProgress = Math.min(timeProgress / seg.f, 1.0);
+      
+      return lerpAngle(seg.startTheta, seg.endTheta, turnProgress);
     }
   }
   return segs.length > 0 ? segs[segs.length - 1].endTheta : 0;

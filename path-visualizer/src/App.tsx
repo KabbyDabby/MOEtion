@@ -11,24 +11,22 @@ import {
 import { sampleQuinticPolyline } from "./lib/splines.ts";
 import {
   defaultPath,
+  defaultSegment,
   enforceContinuity,
   newMoveSegmentFrom,
   newTurnSegmentFrom,
 } from "./lib/model.ts";
 import {
   buildCompositePath,
-  headingAtS,
-  makeProfile,
-  sampleAtS,
+  sampleAtTime,
+  getTotalTime,
 } from "./lib/sim.ts";
 import { runDevTests } from "./lib/tests.ts";
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [path, setPath] = useState<Path>(defaultPath());
-  const [activeSegmentId, setActiveSegmentId] = useState<string>(
-    path.segments[0].id,
-  );
+  const [activeSegmentId, setActiveSegmentId] = useState<string>("");
   const [dragState, setDragState] = useState<null | {
     segId: string;
     kind: "start" | "end" | { idx: number };
@@ -40,41 +38,71 @@ export default function App() {
   });
   const [smoothing, setSmoothing] = useState<number>(0.85);
   const [testResults, setTestResults] = useState<TestResult[]>([]);
+  const [fieldImage, setFieldImage] = useState<HTMLImageElement | null>(null);
 
   const [params, setParams] = useState<{
     vmax: number;
     amax: number;
-    amin: number;
     weight: number;
   }>({
     vmax: 60,
     amax: 120,
-    amin: -120,
     weight: 25,
   });
 
   // Simulation state
   const [simTime, setSimTime] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [manualTime, setManualTime] = useState(0);
   const simFrame = useRef<number | null>(null);
   const simStart = useRef<number>(0);
   const simData = useRef<{
     built: ReturnType<typeof buildCompositePath>;
-    T: number;
-    sOfT: (t: number) => number;
+    totalTime: number;
   } | null>(null);
 
   const setPathE = (mut: (old: Path) => Path) =>
     setPath((old) => enforceContinuity(mut(old)));
-  const activeSegmentIndex = useMemo(
-    () => path.segments.findIndex((s) => s.id === activeSegmentId),
-    [path, activeSegmentId],
-  );
+
+  // Generate colors for segment markers
+  const getSegmentColor = (index: number) => {
+    const colors = [
+      "#ef4444", // red
+      "#f97316", // orange  
+      "#eab308", // yellow
+      "#22c55e", // green
+      "#06b6d4", // cyan
+      "#3b82f6", // blue
+      "#8b5cf6", // violet
+      "#ec4899", // pink
+    ];
+    return colors[index % colors.length];
+  };
 
   useEffect(() => {
     const onResize = () => {
-      const size = Math.min(window.innerWidth * 0.55, window.innerHeight * 0.9);
-      setCanvasSize({ w: Math.max(480, size), h: Math.max(480, size) });
+      const windowWidth = window.innerWidth;
+      const windowHeight = window.innerHeight;
+      
+      // Responsive sidebar width based on screen size
+      let sidebarWidth;
+      if (windowWidth <= 1200) {
+        // Mobile/tablet: vertical layout, no sidebar width to account for
+        sidebarWidth = 0;
+      } else if (windowWidth <= 1400) {
+        sidebarWidth = 500;
+      } else {
+        sidebarWidth = 600;
+      }
+      
+      const gaps = 32; // padding and gaps
+      const availableWidth = windowWidth - sidebarWidth - gaps;
+      const availableHeight = windowHeight - 100; // account for top/bottom padding
+      
+      // Use more of the available space, maintaining square aspect ratio for field
+      const size = Math.min(availableWidth * 0.95, availableHeight * 0.85);
+      const minSize = windowWidth <= 1200 ? 400 : 600; // smaller minimum for mobile
+      setCanvasSize({ w: Math.max(minSize, size), h: Math.max(minSize, size) });
     };
     onResize();
     window.addEventListener("resize", onResize);
@@ -85,28 +113,88 @@ export default function App() {
     setTestResults(runDevTests());
   }, []);
 
+  // Load field image
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => setFieldImage(img);
+    img.src = "/field.png";
+  }, []);
+
+  // Build simulation data when path or parameters change
+  useEffect(() => {
+    const vmax = Math.max(1e-3, params.vmax);
+    const amax = Math.max(1e-6, params.amax);
+    const built = buildCompositePath(path, smoothing, vmax, amax);
+    if (built.total > 0) {
+      const totalTime = getTotalTime(built);
+      const wasPlaying = playing;
+      const currentTime = wasPlaying ? simTime : manualTime;
+      
+      // Stop playback while rebuilding
+      if (playing) {
+        setPlaying(false);
+        if (simFrame.current) cancelAnimationFrame(simFrame.current);
+        simFrame.current = null;
+      }
+      
+      simData.current = { built, totalTime };
+      
+      // Clamp current time to new total time
+      const clampedTime = Math.min(currentTime, totalTime);
+      setSimTime(clampedTime);
+      setManualTime(clampedTime);
+      
+      // Resume playback if it was playing
+      if (wasPlaying && clampedTime < totalTime) {
+        setPlaying(true);
+        simStart.current = performance.now() / 1000 - clampedTime;
+        const step = () => {
+          if (!simData.current) return;
+          const now = performance.now() / 1000;
+          const t = now - simStart.current;
+          setSimTime(t);
+          if (t >= simData.current.totalTime) {
+            // Auto-restart: reset to beginning and continue playing
+            setSimTime(0);
+            setManualTime(0);
+            simStart.current = performance.now() / 1000;
+          }
+          simFrame.current = requestAnimationFrame(step);
+        };
+        simFrame.current = requestAnimationFrame(step);
+      }
+    } else {
+      simData.current = null;
+    }
+  }, [path, smoothing, params.vmax, params.amax]);
+
   // Play/Stop
   function onPlay() {
-    const built = buildCompositePath(path, smoothing);
-    if (built.total <= 0) return;
-    const amax = Math.max(1e-6, params.amax);
-    const dmax = Math.max(1e-6, Math.abs(params.amin));
-    const vmax = Math.max(1e-3, params.vmax);
-    const prof = makeProfile(built.total, vmax, amax, dmax);
-    simData.current = { built, T: prof.T, sOfT: prof.sOfT };
-    setSimTime(0);
+    if (!simData.current) return;
+    
+    const currentTime = manualTime;
+    if (currentTime >= simData.current.totalTime) {
+      // If at end, restart from beginning
+      setSimTime(0);
+      setManualTime(0);
+      simStart.current = performance.now() / 1000;
+    } else {
+      // Continue from current position
+      setSimTime(currentTime);
+      simStart.current = performance.now() / 1000 - currentTime;
+    }
+    
     setPlaying(true);
-    simStart.current = performance.now() / 1000;
     const step = () => {
       if (!simData.current) return;
       const now = performance.now() / 1000;
       const t = now - simStart.current;
       setSimTime(t);
-      if (t >= simData.current.T) {
-        setPlaying(false);
-        if (simFrame.current) cancelAnimationFrame(simFrame.current);
-        simFrame.current = null;
-        return;
+      if (t >= simData.current.totalTime) {
+        // Auto-restart: reset to beginning and continue playing
+        setSimTime(0);
+        setManualTime(0);
+        simStart.current = performance.now() / 1000;
       }
       simFrame.current = requestAnimationFrame(step);
     };
@@ -116,6 +204,17 @@ export default function App() {
     setPlaying(false);
     if (simFrame.current) cancelAnimationFrame(simFrame.current);
     simFrame.current = null;
+    // Keep current time for manual scrubbing
+    setManualTime(simTime);
+  }
+  
+  function onReset() {
+    setPlaying(false);
+    if (simFrame.current) cancelAnimationFrame(simFrame.current);
+    simFrame.current = null;
+    setSimTime(0);
+    setManualTime(0);
+    simData.current = null;
   }
 
   // Drawing
@@ -143,25 +242,33 @@ export default function App() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#0b0f17";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
     const tl = worldToCanvas(vp, { x: -72, y: 72 });
     const br = worldToCanvas(vp, { x: 72, y: -72 });
+    
+    // Draw field image if loaded
+    if (fieldImage) {
+      ctx.drawImage(fieldImage, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+    
+    // Field border
     ctx.strokeStyle = "#1e3a8a";
     ctx.lineWidth = 2;
     ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 
     // grid
     ctx.save();
-    ctx.strokeStyle = "rgba(59,130,246,0.2)";
+    ctx.strokeStyle = "rgba(59,130,246,0.5)";
     ctx.lineWidth = 1;
-    for (let g = -60; g <= 60; g += 12) {
-      let a = worldToCanvas(vp, { x: g, y: -72 });
-      let b = worldToCanvas(vp, { x: g, y: 72 });
+    for (let g = -48; g <= 48; g += 24) {
+      const a = worldToCanvas(vp, { x: g, y: -72 });
+      const b = worldToCanvas(vp, { x: g, y: 72 });
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
-      let c = worldToCanvas(vp, { x: -72, y: g });
-      let d = worldToCanvas(vp, { x: 72, y: g });
+      const c = worldToCanvas(vp, { x: -72, y: g });
+      const d = worldToCanvas(vp, { x: 72, y: g });
       ctx.beginPath();
       ctx.moveTo(c.x, c.y);
       ctx.lineTo(d.x, d.y);
@@ -173,30 +280,38 @@ export default function App() {
     ctx.save();
     ctx.strokeStyle = "#60a5fa";
     ctx.lineWidth = 1.5;
-    let ax = worldToCanvas(vp, { x: -72, y: 0 });
-    let bx = worldToCanvas(vp, { x: 72, y: 0 });
+    const axH = worldToCanvas(vp, { x: -72, y: 0 });
+    const bxH = worldToCanvas(vp, { x: 72, y: 0 });
     ctx.beginPath();
-    ctx.moveTo(ax.x, ax.y);
-    ctx.lineTo(bx.x, bx.y);
+    ctx.moveTo(axH.x, axH.y);
+    ctx.lineTo(bxH.x, bxH.y);
     ctx.stroke();
-    ax = worldToCanvas(vp, { x: 0, y: -72 });
-    bx = worldToCanvas(vp, { x: 0, y: 72 });
+    const axV = worldToCanvas(vp, { x: 0, y: -72 });
+    const bxV = worldToCanvas(vp, { x: 0, y: 72 });
     ctx.beginPath();
-    ctx.moveTo(ax.x, ax.y);
-    ctx.lineTo(bx.x, bx.y);
+    ctx.moveTo(axV.x, axV.y);
+    ctx.lineTo(bxV.x, bxV.y);
     ctx.stroke();
     ctx.restore();
 
     // path & handles
-    for (const seg of path.segments) {
+    for (let segIndex = 0; segIndex < path.segments.length; segIndex++) {
+      const seg = path.segments[segIndex];
       if (seg.type !== "move") continue;
       const knots: Vec2[] = [seg.start, ...seg.intermediates, seg.end].map(
         (p) => ({ x: p.x, y: p.y }),
       );
       const samples = sampleQuinticPolyline(knots, 64, smoothing);
       ctx.save();
-      ctx.strokeStyle = seg.id === activeSegmentId ? "#22d3ee" : "#38bdf8";
-      ctx.lineWidth = seg.id === activeSegmentId ? 3 : 2;
+      
+      // Use segment color if it's the active segment, otherwise use default colors
+      if (seg.id === activeSegmentId) {
+        ctx.strokeStyle = "#22d3ee";
+        ctx.lineWidth = 3;
+      } else {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+      }
       ctx.beginPath();
       for (let i = 0; i < samples.length; i++) {
         const s = worldToCanvas(vp, samples[i]);
@@ -216,9 +331,14 @@ export default function App() {
         ctx.lineWidth = 1;
         ctx.stroke();
       };
-      drawHandle(seg.start, "#0ea5e9");
+      // Color start point: first segment uses blue, others use unique colors
+      const startColor = segIndex === 0 ? "#0ea5e9" : getSegmentColor(segIndex - 1);
+      drawHandle(seg.start, startColor);
+      
       for (const p of seg.intermediates) drawHandle(p, "#2563eb");
-      drawHandle(seg.end, "#0ea5e9");
+      
+      // Color end point with unique color for this segment
+      drawHandle(seg.end, getSegmentColor(segIndex));
 
       // heading arrows
       const drawArrow = (base: Vec2, theta: number) => {
@@ -247,19 +367,14 @@ export default function App() {
       drawArrow(seg.end, seg.end.theta);
     }
 
-    // robot while playing
-    if (playing && simData.current) {
-      const { built, T, sOfT } = simData.current;
-      const t = Math.min(simTime, T);
-      const s = sOfT(t);
-      const pos = sampleAtS(built, s);
-      const th = headingAtS(built, s);
+    // robot visualization
+    const drawRobot = (pos: Vec2, heading: number) => {
       const size = 18;
       const half = size / 2;
       const c = worldToCanvas(vp, pos);
       ctx.save();
       ctx.translate(c.x, c.y);
-      ctx.rotate(-th); // canvas Y-down
+      ctx.rotate(-heading); // canvas Y-down
       ctx.beginPath();
       ctx.rect(
         -half * vp.scale,
@@ -278,8 +393,25 @@ export default function App() {
       ctx.lineWidth = 3;
       ctx.stroke();
       ctx.restore();
+    };
+
+    if (simData.current) {
+      // Robot with trajectory data - show at current time position
+      const { built, totalTime } = simData.current;
+      const currentTime = playing ? Math.min(simTime, totalTime) : manualTime;
+      const t = Math.min(Math.max(0, currentTime), totalTime);
+      const vmax = Math.max(1e-3, params.vmax);
+      const amax = Math.max(1e-6, params.amax);
+      const { pos, heading } = sampleAtTime(built, t, vmax, amax);
+      drawRobot(pos, heading);
+    } else if (path.segments.length > 0) {
+      // Robot before any trajectory run - show at starting position
+      const startSeg = path.segments[0];
+      if (startSeg.type === "move") {
+        drawRobot(startSeg.start, startSeg.start.theta);
+      }
     }
-  }, [path, activeSegmentId, canvasSize, smoothing, playing, simTime]);
+  }, [path, activeSegmentId, canvasSize, smoothing, playing, simTime, manualTime, params.vmax, params.amax, fieldImage]);
 
   // hit testing (non-first start, not draggable)
   function findHandleAt(
@@ -322,7 +454,7 @@ export default function App() {
           ? seg.start
           : hit.kind === "end"
             ? seg.end
-            : seg.intermediates[(hit.kind as any).idx];
+            : seg.intermediates[(hit.kind as { idx: number }).idx];
       const worldPos = canvasToWorld(vp, posPx);
       const offset = sub(point, worldPos);
       setDragState({ segId: hit.segId, kind: hit.kind, offset });
@@ -361,7 +493,7 @@ export default function App() {
           return { ...seg, start: { ...seg.start, x: newPos.x, y: newPos.y } };
         if (dragState.kind === "end")
           return { ...seg, end: { ...seg.end, x: newPos.x, y: newPos.y } };
-        const idx = (dragState.kind as any).idx as number;
+        const idx = (dragState.kind as { idx: number }).idx;
         const im = seg.intermediates.slice();
         im[idx] = { x: newPos.x, y: newPos.y };
         return { ...seg, intermediates: im };
@@ -373,15 +505,24 @@ export default function App() {
     e.preventDefault();
     try {
       (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId);
-    } catch {}
+    } catch {
+      // Ignore capture release errors
+    }
     setDragState(null);
   }
 
   // helpers
   function addMoveSegment() {
     setPath((old) => {
-      const prevEnd = old.segments[old.segments.length - 1].end;
-      const seg = newMoveSegmentFrom(prevEnd);
+      let seg;
+      if (old.segments.length === 0) {
+        // First segment - use default segment
+        seg = defaultSegment();
+      } else {
+        // Subsequent segments - continue from previous end
+        const prevEnd = old.segments[old.segments.length - 1].end;
+        seg = newMoveSegmentFrom(prevEnd);
+      }
       const enforced = enforceContinuity({
         ...old,
         segments: [...old.segments, seg],
@@ -392,14 +533,26 @@ export default function App() {
   }
   function addTurnSegment() {
     setPath((old) => {
-      const prevEnd = old.segments[old.segments.length - 1].end;
-      const seg = newTurnSegmentFrom(prevEnd);
-      const enforced = enforceContinuity({
-        ...old,
-        segments: [...old.segments, seg],
-      });
-      setActiveSegmentId(seg.id);
-      return enforced;
+      if (old.segments.length === 0) {
+        // Can't add turn segment as first segment - add a move segment first
+        const moveSeg = defaultSegment();
+        const turnSeg = newTurnSegmentFrom(moveSeg.end);
+        const enforced = enforceContinuity({
+          ...old,
+          segments: [moveSeg, turnSeg],
+        });
+        setActiveSegmentId(turnSeg.id);
+        return enforced;
+      } else {
+        const prevEnd = old.segments[old.segments.length - 1].end;
+        const seg = newTurnSegmentFrom(prevEnd);
+        const enforced = enforceContinuity({
+          ...old,
+          segments: [...old.segments, seg],
+        });
+        setActiveSegmentId(seg.id);
+        return enforced;
+      }
     });
   }
   function removeSegmentAt(index: number) {
@@ -408,10 +561,14 @@ export default function App() {
       segs.splice(index, 1);
       const enforced = enforceContinuity({
         ...old,
-        segments: segs.length ? segs : [path.segments[0]],
+        segments: segs,
       });
-      const nextIdx = Math.min(index, enforced.segments.length - 1);
-      setActiveSegmentId(enforced.segments[nextIdx].id);
+      if (enforced.segments.length > 0) {
+        const nextIdx = Math.min(index, enforced.segments.length - 1);
+        setActiveSegmentId(enforced.segments[nextIdx].id);
+      } else {
+        setActiveSegmentId("");
+      }
       return enforced;
     });
   }
@@ -463,7 +620,7 @@ export default function App() {
       </div>
 
       <div className="panel sidebar">
-        <h1 style={{ color: "#7dd3fc", margin: 0 }}>FTC Trajectory Editor</h1>
+        <h1 style={{ color: "#7dd3fc", margin: 0 }}>MOEtion Pathing Visualizer</h1>
 
         <div className="buttons">
           <button className="button" onClick={addMoveSegment}>
@@ -473,50 +630,125 @@ export default function App() {
             Add TURN
           </button>
           <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-            <button
-              className="button button--play"
-              onClick={onPlay}
-              disabled={playing}
-            >
-              Play
-            </button>
-            <button
-              className="button button--stop"
-              onClick={onStop}
-              disabled={!playing}
-            >
-              Stop
-            </button>
+            {playing ? (
+              <button
+                className="button button--stop"
+                onClick={onStop}
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                className="button button--play"
+                onClick={onPlay}
+              >
+                Play
+              </button>
+            )}
+            {!playing && simData.current && (
+              <button
+                className="button button--secondary"
+                onClick={onReset}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Timeline */}
+        <div className="panel" style={{ background: "#0f172a" }}>
+          <div className="sectionTitle">Timeline</div>
+          <div style={{ position: "relative", marginTop: 8 }}>
+            <input
+              className="range"
+              type="range"
+              min={0}
+              max={simData.current ? simData.current.totalTime : 1}
+              step={0.01}
+              value={playing ? simTime : manualTime}
+              onChange={(e) => {
+                if (!playing) {
+                  setManualTime(parseFloat(e.target.value));
+                }
+              }}
+              style={{ width: "100%" }}
+            />
+            
+            {/* Segment markers */}
+            {simData.current && (
+              <div style={{ 
+                position: "relative", 
+                height: "8px", 
+                marginTop: "4px", 
+                marginBottom: "4px" 
+              }}>
+                {simData.current.built.segs.map((seg, i) => {
+                  const endTime = seg.startTime + seg.duration;
+                  const position = (endTime / simData.current!.totalTime) * 100;
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        position: "absolute",
+                        left: `${position}%`,
+                        top: "0",
+                        width: "6px",
+                        height: "6px",
+                        borderRadius: "50%",
+                        backgroundColor: getSegmentColor(i),
+                        transform: "translateX(-50%)",
+                        border: "1px solid #1e293b",
+                      }}
+                      title={`Segment ${i + 1} end: ${endTime.toFixed(1)}s`}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            
+            {simData.current && (
+              <div style={{ 
+                display: "flex", 
+                justifyContent: "space-between", 
+                marginTop: 4, 
+                fontSize: "12px", 
+                color: "#64748b" 
+              }}>
+                <span>0.0s</span>
+                <span>{simData.current.totalTime.toFixed(1)}s</span>
+              </div>
+            )}
           </div>
         </div>
 
         <div className="panel" style={{ background: "#020617" }}>
           <div className="sectionTitle">Robot Parameters</div>
-          <div className="grid3" style={{ gridTemplateColumns: "1fr 1fr" }}>
-            <Num
-              label="Max Velocity (in/s)"
-              value={params.vmax}
-              onChange={(v) => setParams((p) => ({ ...p, vmax: v }))}
-            />
-            <Num
-              label="Max Accel (in/s²)"
-              value={params.amax}
-              onChange={(v) => setParams((p) => ({ ...p, amax: v }))}
-            />
-            <Num
-              label="Min Accel (in/s²)"
-              value={params.amin}
-              onChange={(v) => setParams((p) => ({ ...p, amin: v }))}
-            />
-            <Num
-              label="Weight (lb)"
-              value={params.weight}
-              onChange={(v) => setParams((p) => ({ ...p, weight: v }))}
-            />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div>
+              <Num
+                label="Max Vel (in/s)"
+                value={params.vmax}
+                onChange={(v) => setParams((p) => ({ ...p, vmax: v }))}
+              />
+            </div>
+            <div>
+              <Num
+                label="Max Accel (in/s²)"
+                value={params.amax}
+                onChange={(v) => setParams((p) => ({ ...p, amax: v }))}
+              />
+            </div>
+            <div style={{ gridColumn: "1 / span 2" }}>
+              <Num
+                label="Weight (lb)"
+                value={params.weight}
+                onChange={(v) => setParams((p) => ({ ...p, weight: v }))}
+              />
+            </div>
           </div>
-          <div className="small" style={{ marginTop: 6 }}>
-            Currently used for time-scaling (vmax/amax/amin). Weight reserved
-            for future traction/force modeling.
+          <div className="small" style={{ marginTop: 4, fontSize: "11px", lineHeight: "1.3" }}>
+            Robot stops at segment ends. Velocity/acceleration control motion profiles.
           </div>
         </div>
 
@@ -540,7 +772,17 @@ export default function App() {
         </div>
 
         <div className="segmentList">
-          {path.segments.map((s, i) => (
+          {path.segments.length === 0 ? (
+            <div style={{ 
+              padding: "16px", 
+              textAlign: "center", 
+              color: "#64748b", 
+              fontStyle: "italic" 
+            }}>
+              No segments yet. Click "Add Segment" to start creating your path.
+            </div>
+          ) : (
+            path.segments.map((s, i) => (
             <div
               key={s.id}
               className={`segmentCard ${s.id === activeSegmentId ? "segmentCard--active" : ""}`}
@@ -699,7 +941,15 @@ export default function App() {
                       }}
                     >
                       {s.intermediates.map((p, j) => (
-                        <div className="grid5" key={j}>
+                        <div 
+                          key={j}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "auto 1fr 1fr auto",
+                            gap: 8,
+                            alignItems: "end"
+                          }}
+                        >
                           <div className="small">#{j + 1}</div>
                           <Num
                             label="x"
@@ -787,7 +1037,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-          ))}
+          )))}
         </div>
 
         {headingWarning && <div className="warn">{headingWarning}</div>}

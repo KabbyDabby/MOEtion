@@ -35,7 +35,7 @@ export function newTurnSegmentFrom(prevEnd: Pose2): Segment {
 }
 
 export function defaultPath(name = "Path"): Path {
-  return { id: uuid(), name, segments: [defaultSegment()] };
+  return { id: uuid(), name, segments: [] };
 }
 
 export function enforceContinuity(path: Path): Path {

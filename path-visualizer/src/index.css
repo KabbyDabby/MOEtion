@@ -34,8 +34,10 @@ body,
 .app {
   display: flex;
   gap: 16px;
-  padding: 16px;
-  min-height: 100%;
+  padding: 12px;
+  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 .panel {
   background: var(--bg);
@@ -48,12 +50,15 @@ body,
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0; /* Allow shrinking */
 }
 .sidebar {
-  width: 500px;
+  width: 600px;
+  min-width: 500px; /* Minimum width for usability */
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-y: auto; /* Allow scrolling if content is too tall */
 }
 
 .hint {
@@ -200,4 +205,32 @@ label.num input:focus {
   padding: 8px;
   border-radius: 10px;
   font-size: 13px;
+}
+
+/* Responsive layout for smaller screens */
+@media (max-width: 1400px) {
+  .sidebar {
+    width: 500px;
+    min-width: 400px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .app {
+    flex-direction: column;
+    gap: 12px;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  
+  .sidebar {
+    width: 100%;
+    min-width: 0;
+    order: 2;
+  }
+  
+  .canvasPanel {
+    order: 1;
+  }
 }
